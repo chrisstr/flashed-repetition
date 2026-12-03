@@ -1,7 +1,7 @@
 import { Editor, MarkdownView, Notice, Plugin, TFile, TFolder, type TAbstractFile, debounce } from 'obsidian';
 import { CardIndex } from './card-index.ts';
 import { composeCards, toggleReverse } from './compose.ts';
-import { buildSession, countCards, folderTree, type Deck, type ReviewSession } from './decks.ts';
+import { buildSession, countCards, deckTree, isDisabled, type Deck, type ReviewSession } from './decks.ts';
 import { mayContainCards, parseCards, type ParsedCard } from './parser.ts';
 import { CardScheduler, deserializeCard, serializeCard, type FsrsCard, type Grade } from './scheduler.ts';
 import { FlashedSettingTab } from './settings.ts';
@@ -251,6 +251,7 @@ export default class FlashedRepetitionPlugin extends Plugin {
 	}
 
 	private onRename(file: TAbstractFile, oldPath: string): void {
+		this.renamePathSettings(oldPath, file.path);
 		if (file instanceof TFile) {
 			this.index.renameFile(oldPath, file.path);
 		} else if (file instanceof TFolder) {
@@ -286,13 +287,60 @@ export default class FlashedRepetitionPlugin extends Plugin {
 	}
 
 	buildSession(deck: Deck, now: Date): ReviewSession {
-		return buildSession(this.index.all(), this.lookup, deck, now, this.newCardsLeftToday(now));
+		return buildSession(this.activeCards(), this.lookup, deck, now, this.newCardsLeftToday(now));
+	}
+
+	// ---------------------------------------------------------------- switches
+
+	disabledSet(): Set<string> {
+		return new Set(this.data.disabled);
+	}
+
+	/** Cards that take part in learning: not in a switched-off folder or note. */
+	activeCards(): ParsedCard[] {
+		const off = this.disabledSet();
+		const all = this.index.all();
+		return off.size ? all.filter((c) => !isDisabled(c.path, off)) : all;
+	}
+
+	isPathDisabled(path: string): boolean {
+		return isDisabled(path, this.disabledSet());
+	}
+
+	setEnabled(path: string, enabled: boolean): void {
+		const off = this.disabledSet();
+		if (enabled) off.delete(path);
+		else off.add(path);
+		this.data.disabled = [...off].sort();
+		this.requestSave();
+		this.notifyChanged();
+	}
+
+	setCollapsed(path: string, collapsed: boolean): void {
+		const set = new Set(this.data.collapsed);
+		if (collapsed) set.add(path);
+		else set.delete(path);
+		this.data.collapsed = [...set].sort();
+		this.requestSave();
+	}
+
+	/** Keep switches attached to folders and notes that are renamed or moved. */
+	private renamePathSettings(oldPath: string, newPath: string): void {
+		const move = (list: string[]) =>
+			list.map((p) => (p === oldPath ? newPath : p.startsWith(`${oldPath}/`) ? newPath + p.slice(oldPath.length) : p));
+		const disabled = move(this.data.disabled);
+		const collapsed = move(this.data.collapsed);
+		if (disabled.join('\n') !== this.data.disabled.join('\n') || collapsed.join('\n') !== this.data.collapsed.join('\n')) {
+			this.data.disabled = disabled;
+			this.data.collapsed = collapsed;
+			this.requestSave();
+		}
 	}
 
 	overview(now: Date) {
 		return {
-			all: countCards(this.index.all(), this.lookup, now),
-			folders: folderTree(this.index.all(), this.lookup, now),
+			all: countCards(this.activeCards(), this.lookup, now),
+			tree: deckTree(this.index.all(), this.lookup, now, this.disabledSet()),
 			newLeft: this.newCardsLeftToday(now),
 		};
 	}
@@ -366,7 +414,7 @@ export default class FlashedRepetitionPlugin extends Plugin {
 
 	private updateStatusBar(): void {
 		if (!this.statusEl || !this.ready) return;
-		const counts = countCards(this.index.all(), this.lookup, new Date());
+		const counts = countCards(this.activeCards(), this.lookup, new Date());
 		const fresh = Math.min(counts.new, this.newCardsLeftToday(new Date()));
 		const total = counts.due + fresh;
 		this.statusEl.setText(total ? `🗂 ${total} zu lernen` : '🗂 fertig');

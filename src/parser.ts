@@ -122,5 +122,5 @@ function trimBlankLines(lines: string[]): string[] {
 
 /** Cheap pre-check so files without cards are never fully parsed. */
 export function mayContainCards(text: string): boolean {
-	return /\[!card\]/i.test(text);
+	return /\[!card[\]|]/i.test(text);
 }

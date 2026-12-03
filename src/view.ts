@@ -1,4 +1,4 @@
-import { Component, ItemView, MarkdownRenderer, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { Component, ItemView, MarkdownRenderer, Scope, ToggleComponent, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { deckLabel, type Deck, type DeckNode, type ReviewSession } from './decks.ts';
 import type FlashedRepetitionPlugin from './main.ts';
 import type { UndoToken } from './main.ts';
@@ -168,35 +168,45 @@ export class ReviewView extends ItemView {
 	private render(): void {
 		this.clearCard();
 		const root = this.contentEl;
+		const scroll = this.mode.kind === 'overview' ? root.scrollTop : 0;
 		root.empty();
 		root.tabIndex = -1;
 		if (!this.plugin.isReady) {
 			root.createDiv({ cls: 'flashed-empty', text: 'Karten werden gesucht …' });
 			return;
 		}
-		if (this.mode.kind === 'overview') this.renderOverview(root);
+		if (this.mode.kind === 'overview') {
+			this.renderOverview(root);
+			root.scrollTop = scroll;
+		}
 		else if (this.mode.cardId) this.renderCard(root, this.mode.cardId);
 		else this.renderDone(root);
 	}
 
 	private renderOverview(root: HTMLElement): void {
 		const now = new Date();
-		const { all, folders, newLeft } = this.plugin.overview(now);
+		const { all, tree, newLeft } = this.plugin.overview(now);
 		const wrap = root.createDiv({ cls: 'flashed-overview' });
 
 		const hero = wrap.createDiv({ cls: 'flashed-hero' });
-		const todo = all.due + Math.min(all.new, newLeft);
+		const freshToday = Math.min(all.new, newLeft);
+		const todo = all.due + freshToday;
 		hero.createDiv({ cls: 'flashed-hero-number', text: String(todo) });
 		hero.createDiv({
 			cls: 'flashed-hero-label',
-			text: todo === 1 ? 'Karte zu lernen' : 'Karten zu lernen',
+			text: todo === 1 ? 'Karte heute zu lernen' : 'Karten heute zu lernen',
 		});
 		const start = hero.createEl('button', { cls: 'mod-cta flashed-start', text: 'Alles lernen' });
 		start.disabled = todo === 0;
 		start.addEventListener('click', () => this.start({ kind: 'all' }));
+		const totalCards = tree.filter((n) => n.depth === 0).reduce((sum, n) => sum + n.total, 0);
+		const off = totalCards - all.total;
 		hero.createDiv({
 			cls: 'flashed-hero-sub',
-			text: `${all.due} fällig · ${Math.min(all.new, newLeft)} neu · ${all.total} Karten insgesamt`,
+			text:
+				`${all.due} fällig · ${freshToday} von ${all.new} neuen (max. ${this.plugin.data.settings.newPerDay} pro Tag)` +
+				` · ${totalCards} Karten` +
+				(off > 0 ? `, davon ${off} ausgeschaltet` : ''),
 		});
 
 		const statsLink = hero.createEl('button', { cls: 'clickable-icon flashed-stats-link' });
@@ -204,44 +214,84 @@ export class ReviewView extends ItemView {
 		statsLink.createSpan({ text: 'Statistik' });
 		statsLink.addEventListener('click', () => void this.plugin.openStats());
 
-		if (all.total === 0) {
+		if (totalCards === 0) {
 			this.renderHowTo(wrap);
 			return;
 		}
 
-		if (folders.length) {
-			wrap.createEl('h4', { cls: 'flashed-section-title', text: 'Ordner' });
-			const list = wrap.createDiv({ cls: 'flashed-decks' });
-			for (const node of folders) this.renderDeckRow(list, node, newLeft);
-		}
+		const head = wrap.createDiv({ cls: 'flashed-decks-head' });
+		head.createEl('h4', { cls: 'flashed-section-title', text: 'Ordner und Notizen' });
+		const legend = head.createDiv({ cls: 'flashed-decks-legend' });
+		legend.createSpan({ cls: 'flashed-pill is-due', text: 'fällig' });
+		legend.createSpan({ cls: 'flashed-pill is-new', text: 'neu' });
+		legend.createSpan({ cls: 'flashed-deck-total', text: 'Karten' });
+		legend.createSpan({ cls: 'flashed-legend-switch', text: 'aktiv' });
 
-		const file = this.app.workspace.getActiveFile();
-		if (file) {
-			const noteCards = this.plugin.index.all().filter((c) => c.path === file.path);
-			if (noteCards.length) {
-				const btn = wrap.createEl('button', {
-					cls: 'flashed-note-btn',
-					text: `Nur „${file.basename}" lernen (${noteCards.length})`,
-				});
-				btn.addEventListener('click', () => this.start({ kind: 'file', path: file.path }));
-			}
+		const list = wrap.createDiv({ cls: 'flashed-decks' });
+		const collapsed = new Set(this.plugin.data.collapsed);
+		let hiddenBelow: string | null = null;
+		for (const node of tree) {
+			if (hiddenBelow !== null && node.path.startsWith(`${hiddenBelow}/`)) continue;
+			hiddenBelow = null;
+			const isCollapsed = node.kind === 'folder' && collapsed.has(node.path);
+			this.renderDeckRow(list, node, isCollapsed);
+			if (isCollapsed) hiddenBelow = node.path;
 		}
 	}
 
-	private renderDeckRow(list: HTMLElement, node: DeckNode, newLeft: number): void {
-		const row = list.createDiv({ cls: 'flashed-deck' });
+	private renderDeckRow(list: HTMLElement, node: DeckNode, isCollapsed: boolean): void {
+		const disabled = node.off || node.inheritedOff;
+		const row = list.createDiv({ cls: `flashed-deck is-${node.kind}` });
+		if (disabled) row.addClass('is-off');
 		row.style.setProperty('--depth', String(node.depth));
+
 		const name = row.createDiv({ cls: 'flashed-deck-name' });
-		setIcon(name.createSpan({ cls: 'flashed-deck-icon' }), 'folder');
-		name.createSpan({ text: node.name });
+		const chevron = name.createSpan({ cls: 'flashed-deck-chevron' });
+		if (node.kind === 'folder') {
+			setIcon(chevron, isCollapsed ? 'chevron-right' : 'chevron-down');
+			chevron.setAttribute('aria-label', isCollapsed ? 'Aufklappen' : 'Zuklappen');
+			chevron.addEventListener('click', (e) => {
+				e.stopPropagation();
+				this.plugin.setCollapsed(node.path, !isCollapsed);
+				this.render();
+			});
+		}
+		setIcon(name.createSpan({ cls: 'flashed-deck-icon' }), node.kind === 'folder' ? 'folder' : 'file-text');
+		name.createSpan({ cls: 'flashed-deck-label', text: node.name });
+
 		const counts = row.createDiv({ cls: 'flashed-deck-counts' });
 		const due = counts.createSpan({ cls: 'flashed-pill is-due', text: String(node.due) });
-		due.setAttribute('aria-label', 'fällig');
-		const fresh = counts.createSpan({ cls: 'flashed-pill is-new', text: String(Math.min(node.new, newLeft)) });
-		fresh.setAttribute('aria-label', 'neu');
+		due.setAttribute('aria-label', `${node.due} fällig`);
 		if (node.due === 0) due.addClass('is-zero');
-		if (Math.min(node.new, newLeft) === 0) fresh.addClass('is-zero');
-		row.addEventListener('click', () => this.start({ kind: 'folder', path: node.path }));
+		const fresh = counts.createSpan({ cls: 'flashed-pill is-new', text: String(node.new) });
+		fresh.setAttribute('aria-label', `${node.new} neu`);
+		if (node.new === 0) fresh.addClass('is-zero');
+		const total = counts.createSpan({ cls: 'flashed-deck-total', text: String(node.total) });
+		total.setAttribute(
+			'aria-label',
+			node.active === node.total ? `${node.total} Karten` : `${node.total} Karten, ${node.active} aktiv`,
+		);
+
+		const switchWrap = row.createDiv({ cls: 'flashed-deck-switch' });
+		switchWrap.addEventListener('click', (e) => e.stopPropagation());
+		const toggle = new ToggleComponent(switchWrap)
+			.setValue(!disabled)
+			.setDisabled(node.inheritedOff)
+			.onChange((value) => this.plugin.setEnabled(node.path, value));
+		toggle.toggleEl.setAttribute(
+			'aria-label',
+			node.inheritedOff
+				? 'Über einen übergeordneten Ordner ausgeschaltet'
+				: disabled
+					? 'Ausgeschaltet – Karten werden nicht gelernt'
+					: 'Eingeschaltet – Karten werden gelernt',
+		);
+
+		if (!disabled) {
+			row.addEventListener('click', () =>
+				this.start(node.kind === 'folder' ? { kind: 'folder', path: node.path } : { kind: 'file', path: node.path }),
+			);
+		}
 	}
 
 	private renderHowTo(wrap: HTMLElement): void {

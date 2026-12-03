@@ -35,6 +35,10 @@ export interface PluginData {
 	today: { day: string; newCount: number };
 	/** Answers per learning day, for the statistics view. */
 	history: History;
+	/** Folders and notes whose cards are left out of learning. */
+	disabled: string[];
+	/** Folders collapsed in the overview. */
+	collapsed: string[];
 }
 
 export function loadPluginData(raw: unknown): PluginData {
@@ -44,6 +48,8 @@ export function loadPluginData(raw: unknown): PluginData {
 		progress: data.progress ?? {},
 		today: data.today ?? { day: '', newCount: 0 },
 		history: data.history ?? {},
+		disabled: data.disabled ?? [],
+		collapsed: data.collapsed ?? [],
 	};
 }
 

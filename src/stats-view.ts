@@ -127,7 +127,7 @@ export class StatsView extends ItemView {
 
 		let mature = 0;
 		let learned = 0;
-		const cards = this.plugin.index.all();
+		const cards = this.plugin.activeCards();
 		for (const c of cards) {
 			const p = this.plugin.data.progress[c.id];
 			if (!p || p.card.state === State.New) continue;

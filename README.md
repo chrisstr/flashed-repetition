@@ -67,6 +67,10 @@ Ribbon-Symbol, Statusleiste oder Befehle *Lernübersicht öffnen*, *Alle fällig
 
 Der Lerntag beginnt um 4:00 Uhr.
 
+Die Lernübersicht zeigt alle Ordner und Notizen mit Karten als Baum, jeweils mit fälligen, neuen und
+allen Karten. Mit dem Schalter rechts nimmst du einen Ordner (samt allem darin) oder eine einzelne Notiz
+aus dem Lernen heraus; der Lernstand bleibt erhalten. Neue Ordner und Notizen sind eingeschaltet.
+
 ## Statistik
 
 Befehl **„Lernstatistik öffnen“** oder der Link „Statistik“ in der Lernübersicht:

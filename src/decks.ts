@@ -46,35 +46,114 @@ export function countCards(cards: ParsedCard[], lookup: Lookup, now: Date): Coun
 	return counts;
 }
 
-export interface DeckNode extends Counts {
-	name: string;
-	path: string;
-	depth: number;
+/** True if the path itself or one of its parent folders is switched off. */
+export function isDisabled(path: string, disabled: ReadonlySet<string>): boolean {
+	if (disabled.size === 0) return false;
+	if (disabled.has(path)) return true;
+	for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+		if (disabled.has(path.slice(0, i))) return true;
+	}
+	return false;
 }
 
-/** Flat, depth-first list of all folders that contain cards, with recursive counts. */
-export function folderTree(cards: ParsedCard[], lookup: Lookup, now: Date): DeckNode[] {
-	const byFolder = new Map<string, ParsedCard[]>();
+export interface DeckNode {
+	kind: 'folder' | 'file';
+	/** Folder path, or note path including `.md`. */
+	path: string;
+	name: string;
+	depth: number;
+	/** All cards below this node, switched on or not. */
+	total: number;
+	/** Cards that take part in learning (not switched off). */
+	active: number;
+	new: number;
+	due: number;
+	/** Switched off itself. */
+	off: boolean;
+	/** Switched off through a parent folder. */
+	inheritedOff: boolean;
+	hasChildren: boolean;
+}
+
+/**
+ * Depth-first list of every folder and note that contains cards, with recursive counts.
+ * `new` and `due` only count cards that are switched on; `total` counts all.
+ */
+export function deckTree(
+	cards: ParsedCard[],
+	lookup: Lookup,
+	now: Date,
+	disabled: ReadonlySet<string> = new Set(),
+): DeckNode[] {
+	const horizon = nextDayStart(now).getTime();
+	const nodes = new Map<string, DeckNode>();
+	const node = (kind: DeckNode['kind'], path: string): DeckNode => {
+		let n = nodes.get(path);
+		if (!n) {
+			const parts = path.split('/');
+			const name = parts[parts.length - 1];
+			n = {
+				kind,
+				path,
+				name: kind === 'file' ? name.replace(/\.md$/, '') : name,
+				depth: parts.length - 1,
+				total: 0,
+				active: 0,
+				new: 0,
+				due: 0,
+				off: disabled.has(path),
+				inheritedOff: false,
+				hasChildren: kind === 'folder',
+			};
+			nodes.set(path, n);
+		}
+		return n;
+	};
+
 	for (const card of cards) {
-		const parts = card.path.split('/').slice(0, -1);
-		for (let i = 1; i <= parts.length; i++) {
-			const folder = parts.slice(0, i).join('/');
-			let list = byFolder.get(folder);
-			if (!list) byFolder.set(folder, (list = []));
-			list.push(card);
+		const parts = card.path.split('/');
+		const chain: DeckNode[] = [];
+		for (let i = 1; i < parts.length; i++) chain.push(node('folder', parts.slice(0, i).join('/')));
+		chain.push(node('file', card.path));
+		const on = !isDisabled(card.path, disabled);
+		const info = on ? lookup(card.id) : undefined;
+		for (const n of chain) {
+			n.total++;
+			if (!on) continue;
+			n.active++;
+			if (!info) n.new++;
+			else if (info.dueAt.getTime() < horizon) n.due++;
 		}
 	}
-	return [...byFolder.keys()]
-		.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
-		.map((path) => {
-			const parts = path.split('/');
-			return {
-				name: parts[parts.length - 1],
-				path,
-				depth: parts.length - 1,
-				...countCards(byFolder.get(path)!, lookup, now),
-			};
-		});
+
+	for (const n of nodes.values()) {
+		const parts = n.path.split('/');
+		for (let i = 1; i < parts.length && !n.inheritedOff; i++) {
+			if (disabled.has(parts.slice(0, i).join('/'))) n.inheritedOff = true;
+		}
+	}
+
+	// Folders before notes on each level, both alphabetical.
+	const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+	const children = new Map<string, DeckNode[]>();
+	for (const n of nodes.values()) {
+		const parent = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '';
+		let list = children.get(parent);
+		if (!list) children.set(parent, (list = []));
+		list.push(n);
+	}
+	const out: DeckNode[] = [];
+	const visit = (parent: string) => {
+		const list = (children.get(parent) ?? []).sort((a, b) =>
+			a.kind !== b.kind ? (a.kind === 'folder' ? -1 : 1) : collator.compare(a.name, b.name),
+		);
+		for (const n of list) {
+			out.push(n);
+			if (n.kind === 'folder') visit(n.path);
+		}
+	};
+	visit('');
+	return out;
 }
 
 const LEARN_AHEAD_MS = 20 * 60 * 1000;

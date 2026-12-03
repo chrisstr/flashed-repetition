@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CardIndex } from '../src/card-index.ts';
-import { buildSession, folderTree, inDeck, type ScheduleInfo } from '../src/decks.ts';
+import { buildSession, deckTree, inDeck, isDisabled, type ScheduleInfo } from '../src/decks.ts';
 import { parseCards } from '../src/parser.ts';
 import { carryOverEdits, pruneOrphans, type StoredProgress } from '../src/store.ts';
 
@@ -22,13 +22,32 @@ test('folder decks include subfolders', () => {
 	assert.ok(inDeck('Mathe.md', { kind: 'folder', path: '' }));
 });
 
-test('folder tree counts recursively', () => {
+test('deck tree lists folders and notes with recursive counts', () => {
 	const index = setup();
-	const tree = folderTree(index.all(), () => undefined, now);
+	const tree = deckTree(index.all(), () => undefined, now);
 	assert.deepEqual(
-		tree.map((n) => [n.path, n.depth, n.new]),
-		[['Sprachen', 0, 4], ['Sprachen/Spanisch', 1, 3]],
+		tree.map((n) => [n.kind, n.path, n.depth, n.total, n.new]),
+		[
+			['folder', 'Sprachen', 0, 4, 4],
+			['folder', 'Sprachen/Spanisch', 1, 3, 3],
+			['file', 'Sprachen/Spanisch/Vokabeln.md', 2, 3, 3],
+			['file', 'Sprachen/Latein.md', 1, 1, 1],
+			['file', 'Mathe.md', 0, 1, 1],
+		],
 	);
+});
+
+test('switched-off folders exclude everything inside, but keep the total', () => {
+	const index = setup();
+	const off = new Set(['Sprachen/Spanisch']);
+	assert.ok(isDisabled('Sprachen/Spanisch/Vokabeln.md', off));
+	assert.ok(!isDisabled('Sprachen/Spanisch2/x.md', off));
+	const tree = deckTree(index.all(), () => undefined, now, off);
+	const by = Object.fromEntries(tree.map((n) => [n.path, n]));
+	assert.deepEqual([by['Sprachen'].total, by['Sprachen'].active, by['Sprachen'].new], [4, 1, 1]);
+	assert.equal(by['Sprachen/Spanisch'].off, true);
+	assert.equal(by['Sprachen/Spanisch/Vokabeln.md'].inheritedOff, true);
+	assert.equal(by['Sprachen/Spanisch/Vokabeln.md'].new, 0);
 });
 
 test('session: due reviews first, then limited new cards', () => {

@@ -71,3 +71,10 @@ test('a symmetric card does not collide with its reverse', () => {
 	const cards = parseCards('> [!card|reverse] x\n> x', 'a.md');
 	assert.equal(new Set(cards.map((c) => c.id)).size, 2);
 });
+
+test('notes with only reverse cards pass the pre-check', async () => {
+	const { mayContainCards } = await import('../src/parser.ts');
+	assert.ok(mayContainCards('> [!card|reverse]- Hund\n> dog'));
+	assert.ok(mayContainCards('> [!card]- Q\n> A'));
+	assert.ok(!mayContainCards('> [!cards] x'));
+});
