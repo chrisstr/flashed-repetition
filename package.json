@@ -1,0 +1,24 @@
+{
+  "name": "flashed-repetition",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Obsidian plugin: spaced repetition flashcards from callout blocks, scheduled with FSRS.",
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "test": "node --test test/",
+    "deploy": "npm run build && cp main.js manifest.json styles.css /Volumes/OBSIDIAN/chris_obsidian/.obsidian/plugins/flashed-repetition/"
+  },
+  "author": "Chris",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "ts-fsrs": "^6.0.1"
+  }
+}

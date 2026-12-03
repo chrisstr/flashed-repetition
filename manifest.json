@@ -1,0 +1,9 @@
+{
+  "id": "flashed-repetition",
+  "name": "Flashed Repetition",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Karteikarten aus Callout-Blöcken, geplant mit FSRS. Keine Kommentare im Text, Ordner als Decks.",
+  "author": "Chris",
+  "isDesktopOnly": false
+}
